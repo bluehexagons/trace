@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
-import { TraceMemory, runTraceWithOptions } from '../index.js';
+import { describe, expect, it, vi } from 'vitest';
+import { Trace, TraceMemory, runTraceWithOptions } from '../index.js';
 
 describe('binding replacement', () => {
   it('replaces numeric parameters with functions and functions with numbers', () => {
@@ -70,4 +70,53 @@ it('enforces a timeout across short stdlib callbacks without a step limit', () =
     encoding: 'utf8',
   });
   expect(JSON.parse(output)).toEqual(['timeout', 'timeout', 'timeout', 'timeout']);
+});
+
+describe('sort callback limits', () => {
+  it('bounds sorting by the stored array even when its length slot is overwritten', () => {
+    const result = runTraceWithOptions(
+      'arr=[2]; arr[1]=2; arr[2]=1; arr[0]=2147483647; sort(arr); arr[1]*10+arr[2]',
+      { maxArrayElements: 10 },
+    );
+    expect(result.status).toBe('completed');
+    expect(result.value).toBe(12);
+  });
+
+  it('stops on the first exhausted step budget and preserves the input array', () => {
+    const memory = new TraceMemory();
+    const original = Float64Array.from([8, 8, 7, 6, 5, 4, 3, 2, 1]);
+    memory.arrays.set('arr', original.slice());
+    const comparator = Trace.parse('a-b');
+    comparator.callParams = ['a', 'b'];
+    comparator.errorLogger = vi.fn();
+    memory.functions.set('compare', comparator);
+
+    const result = runTraceWithOptions('sort(arr,compare)', { memory, maxSteps: 10 });
+
+    expect(result.status).toBe('step-limit');
+    expect(result.steps).toBe(11);
+    expect(comparator.errorLogger).toHaveBeenCalledTimes(1);
+    expect(memory.arrays.get('arr')).toEqual(original);
+  });
+
+  it('preserves comparator runtime errors', () => {
+    const result = runTraceWithOptions('arr=[3]; sort(arr,(a,b)=>{missing()})', {
+      strict: true,
+    });
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('unknown function "missing"');
+  });
+
+  it('propagates comparator timeouts', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(2);
+    try {
+      const result = runTraceWithOptions('arr=[3]; sort(arr,(a,b)=>{while(1,1)})', {
+        timeoutMs: 1,
+      });
+      expect(result.status).toBe('timeout');
+      expect(result.steps).toBe(1024);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });

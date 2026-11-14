@@ -398,10 +398,11 @@ describe('arrays', () => {
     expect(runTrace(script)).toBe(15);
   });
 
-  it('strict mode: unknown array read throws', () => {
-    const result = runTraceWithOptions('missing[1]', { strict: true });
+  it.each([0, 1])('strict mode: unknown array read at index %s throws', (index) => {
+    const result = runTraceWithOptions(`missing[${index}]`, { strict: true });
     expect(result.status).toBe('error');
     expect(result.error).toContain('"missing"');
+    expect(runTraceWithOptions(`missing[${index}]`).value).toBe(0);
   });
 
   it('strict mode: out-of-bounds write throws', () => {

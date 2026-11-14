@@ -1021,11 +1021,24 @@ const stdlibReduce: StdlibFn = (args, ctx) => {
 const stdlibSort: StdlibFn = (args, ctx) => {
   const arr = requireArray(resolveArrayName(args[0]), 'sort', ctx);
   if (arr === null) return 0;
-  const size = arr[0] | 0;
+  // The writable length slot must not enlarge the host allocation.
+  const size = arr.length - 1;
   const slice = Array.from({ length: size }, (_, index) => arr[index + 1]);
   const cb = args.length >= 2 ? resolveCallable(args[1], ctx) : null;
   if (cb !== null) {
-    slice.sort((a, b) => callCallable(cb, [a, b], ctx));
+    // Native sort keeps invoking its comparator unless it throws. Stop on the
+    // first exhausted shared budget without turning that status into an error.
+    const interrupted = Symbol('sort interrupted');
+    try {
+      slice.sort((a, b) => {
+        const value = callCallable(cb, [a, b], ctx);
+        if (ctx.context.status !== 'completed') throw interrupted;
+        return value;
+      });
+    } catch (error) {
+      if (error !== interrupted) throw error;
+      return 0;
+    }
   } else {
     slice.sort((a, b) => a - b);
   }
@@ -1725,14 +1738,14 @@ export class Trace {
             }
             const idx = Math.trunc(idxRaw);
             const arr = arrays.get(arrName);
+            if (strict && arr === undefined) {
+              throw new Error(`Runtime error: unknown array "${arrName}"`);
+            }
             if (idx === 0) {
               val = arr !== undefined ? arr[0] : 0;
             } else if (arr !== undefined && idx >= 1 && idx < arr.length) {
               val = arr[idx];
             } else {
-              if (strict && arr === undefined) {
-                throw new Error(`Runtime error: unknown array "${arrName}"`);
-              }
               val = 0;
             }
             f.lastVar = arrName;

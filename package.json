@@ -1,6 +1,6 @@
 {
   "name": "trace",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Trace - An esoteric, specialized, functional programming language",
   "keywords": [
     "esoteric",
@@ -61,10 +61,10 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
-    "oxfmt": "^0.75.0",
-    "oxlint": "^1.90.0",
+    "oxfmt": "^0.78.0",
+    "oxlint": "^1.93.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.0"
   },
   "devEngines": {
     "runtime": {

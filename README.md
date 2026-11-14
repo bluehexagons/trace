@@ -13,7 +13,7 @@ The core library (`trace`) works in both Node.js (>=24) and modern browsers. The
 ## Installation
 
 ```bash
-npm install https://codeload.github.com/bluehexagons/trace/tar.gz/refs/tags/v0.1.2
+npm install https://codeload.github.com/bluehexagons/trace/tar.gz/refs/tags/v0.1.6
 ```
 
 For local development against a checkout:
