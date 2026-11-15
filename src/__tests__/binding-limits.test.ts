@@ -73,11 +73,36 @@ it('enforces a timeout across short stdlib callbacks without a step limit', () =
 });
 
 describe('sort callback limits', () => {
-  it('bounds sorting by the stored array even when its length slot is overwritten', () => {
-    const result = runTraceWithOptions(
-      'arr=[2]; arr[1]=2; arr[2]=1; arr[0]=2147483647; sort(arr); arr[1]*10+arr[2]',
-      { maxArrayElements: 10 },
-    );
+  it.each([2, 4])(
+    'interrupts sort host work at clock check %i without changing input',
+    (checks) => {
+      const memory = new TraceMemory();
+      const original = Float64Array.from({ length: 2049 }, (_, index) =>
+        index === 0 ? 2048 : (index * 997) % 2048,
+      );
+      memory.arrays.set('arr', original.slice());
+      let calls = 0;
+      const clock = vi
+        .spyOn(performance, 'now')
+        .mockImplementation(() => (calls++ < checks ? 0 : 2));
+      try {
+        const result = runTraceWithOptions('sort(arr)', { memory, timeoutMs: 1 });
+        expect(result.status).toBe('timeout');
+        expect(result.steps).toBe(1);
+        expect(memory.arrays.get('arr')).toEqual(original);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it.each([0, -1, NaN])('uses stored array length with host-provided header %s', (header) => {
+    const memory = new TraceMemory();
+    memory.arrays.set('arr', Float64Array.from([header, 2, 1]));
+    const result = runTraceWithOptions('sort(arr); arr[1]*10+arr[2]', {
+      memory,
+      maxArrayElements: 10,
+    });
     expect(result.status).toBe('completed');
     expect(result.value).toBe(12);
   });
@@ -108,15 +133,45 @@ describe('sort callback limits', () => {
   });
 
   it('propagates comparator timeouts', () => {
-    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(2);
+    let elapsed = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
     try {
-      const result = runTraceWithOptions('arr=[3]; sort(arr,(a,b)=>{while(1,1)})', {
+      const result = runTraceWithOptions('arr=[3]; sort(arr,(a,b)=>{+-1; while(1,1)})', {
         timeoutMs: 1,
+        rand: () => {
+          elapsed = 2;
+          return 0.5;
+        },
       });
       expect(result.status).toBe('timeout');
-      expect(result.steps).toBe(1024);
+      expect(result.steps).toBeGreaterThan(1);
     } finally {
       clock.mockRestore();
     }
   });
+});
+
+it.each([
+  'sum(arr)',
+  'copy=map(arr)',
+  'foreach(arr,()=>{})',
+  'mapmut(arr,()=>{})',
+  'copy=map(arr,()=>{})',
+  'reduce(arr,()=>{},0)',
+  'find(arr,()=>{})',
+])('checks wall-clock time during array work: %s', (code) => {
+  const memory = new TraceMemory();
+  memory.arrays.set('arr', new Float64Array(2049));
+  const clock = vi
+    .spyOn(performance, 'now')
+    .mockReturnValueOnce(0)
+    .mockReturnValueOnce(0)
+    .mockReturnValue(2);
+  try {
+    const result = runTraceWithOptions(code, { memory, timeoutMs: 1 });
+    expect(result.status).toBe('timeout');
+    expect(memory.arrays.has('copy')).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
 });

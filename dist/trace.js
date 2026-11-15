@@ -821,6 +821,17 @@ stdlibRegistry.set('while', { category: 'loops', fn: stdlibWhile });
 stdlibRegistry.set('for', { category: 'loops', fn: stdlibFor });
 stdlibRegistry.set('dowhile', { category: 'loops', fn: stdlibDoWhile });
 // --- arrays ---
+// Array work can stay inside one interpreter token (or an empty callback).
+// Check elapsed time separately without charging extra interpreter steps.
+const arrayWorkTimedOut = (ctx) => {
+    if (ctx.context.status !== 'completed')
+        return true;
+    if (now() - ctx.context.startedAt > ctx.executionLimit) {
+        ctx.context.status = 'timeout';
+        return true;
+    }
+    return false;
+};
 const stdlibForeach = (args, ctx) => {
     const arr = requireArray(resolveArrayName(args[0]), 'foreach', ctx);
     if (arr === null)
@@ -830,11 +841,13 @@ const stdlibForeach = (args, ctx) => {
         return 0;
     let last = 0;
     for (let i = 1; i < arr.length; i++) {
+        if ((i & 1023) === 1 && arrayWorkTimedOut(ctx))
+            return 0;
         last = callCallable(cb, [arr[i], i], ctx);
         if (ctx.context.status !== 'completed')
             return 0;
     }
-    return last;
+    return arrayWorkTimedOut(ctx) ? 0 : last;
 };
 const stdlibMapMut = (args, ctx) => {
     const arr = requireArray(resolveArrayName(args[0]), 'mapmut', ctx);
@@ -844,11 +857,13 @@ const stdlibMapMut = (args, ctx) => {
     if (cb === null)
         return arr[0];
     for (let i = 1; i < arr.length; i++) {
+        if ((i & 1023) === 1 && arrayWorkTimedOut(ctx))
+            return 0;
         arr[i] = callCallable(cb, [arr[i], i], ctx);
         if (ctx.context.status !== 'completed')
             return 0;
     }
-    return arr[0];
+    return arrayWorkTimedOut(ctx) ? 0 : arr[0];
 };
 const stdlibMap = (args, ctx) => {
     const arr = requireArray(resolveArrayName(args[0]), 'map', ctx);
@@ -859,15 +874,22 @@ const stdlibMap = (args, ctx) => {
     const cb = resolveCallable(args[1], ctx);
     if (cb !== null) {
         for (let i = 1; i < arr.length; i++) {
+            if ((i & 1023) === 1 && arrayWorkTimedOut(ctx))
+                return 0;
             out[i] = callCallable(cb, [arr[i], i], ctx);
             if (ctx.context.status !== 'completed')
                 return 0;
         }
     }
     else {
-        for (let i = 1; i < arr.length; i++)
+        for (let i = 1; i < arr.length; i++) {
+            if ((i & 1023) === 1 && arrayWorkTimedOut(ctx))
+                return 0;
             out[i] = arr[i];
+        }
     }
+    if (arrayWorkTimedOut(ctx))
+        return 0;
     // Hand the new array off via the caller's stack frame so that
     // `result = map(arr, fn)` assigns it like a normal arrayCreate.
     ctx.frame.newArray = out;
@@ -884,45 +906,52 @@ const stdlibReduce = (args, ctx) => {
     if (ctx.context.status !== 'completed')
         return 0;
     for (let i = 1; i < arr.length; i++) {
+        if ((i & 1023) === 1 && arrayWorkTimedOut(ctx))
+            return 0;
         acc = callCallable(cb, [acc, arr[i], i], ctx);
         if (ctx.context.status !== 'completed')
             return 0;
     }
-    return acc;
+    return arrayWorkTimedOut(ctx) ? 0 : acc;
 };
 const stdlibSort = (args, ctx) => {
     const arr = requireArray(resolveArrayName(args[0]), 'sort', ctx);
     if (arr === null)
         return 0;
-    // The writable length slot must not enlarge the host allocation.
-    const size = arr.length - 1;
-    const slice = Array.from({ length: size }, (_, index) => arr[index + 1]);
+    // Host-provided length metadata must not enlarge the host allocation.
+    const size = Math.max(0, arr.length - 1);
+    const slice = [];
     const cb = args.length >= 2 ? resolveCallable(args[1], ctx) : null;
-    if (cb !== null) {
-        // Native sort keeps invoking its comparator unless it throws. Stop on the
-        // first exhausted shared budget without turning that status into an error.
-        const interrupted = Symbol('sort interrupted');
-        try {
-            slice.sort((a, b) => {
-                const value = callCallable(cb, [a, b], ctx);
-                if (ctx.context.status !== 'completed')
-                    throw interrupted;
-                return value;
-            });
+    // Native sort keeps invoking its comparator unless it throws. Also check
+    // callback-free sorting and copying, which consume no interpreter tokens.
+    const interrupted = Symbol('sort interrupted');
+    let work = 0;
+    const checkDeadline = () => {
+        if ((work++ & 1023) === 0 && arrayWorkTimedOut(ctx))
+            throw interrupted;
+    };
+    try {
+        for (let i = 0; i < size; i++) {
+            checkDeadline();
+            slice.push(arr[i + 1]);
         }
-        catch (error) {
-            if (error !== interrupted)
-                throw error;
-            return 0;
-        }
+        slice.sort((a, b) => {
+            checkDeadline();
+            const value = cb === null ? a - b : callCallable(cb, [a, b], ctx);
+            if (ctx.context.status !== 'completed')
+                throw interrupted;
+            return value;
+        });
     }
-    else {
-        slice.sort((a, b) => a - b);
-    }
-    if (ctx.context.status !== 'completed')
+    catch (error) {
+        if (error !== interrupted)
+            throw error;
         return 0;
-    for (let i = 0; i < size; i++)
-        arr[i + 1] = slice[i];
+    }
+    if (arrayWorkTimedOut(ctx))
+        return 0;
+    if (size > 0)
+        arr.set(slice, 1);
     return arr[0];
 };
 const stdlibSum = (args, ctx) => {
@@ -930,9 +959,12 @@ const stdlibSum = (args, ctx) => {
     if (arr === null)
         return 0;
     let s = 0;
-    for (let i = 1; i < arr.length; i++)
+    for (let i = 1; i < arr.length; i++) {
+        if ((i & 1023) === 1 && arrayWorkTimedOut(ctx))
+            return 0;
         s += arr[i];
-    return s;
+    }
+    return arrayWorkTimedOut(ctx) ? 0 : s;
 };
 const stdlibFind = (args, ctx) => {
     const arr = requireArray(resolveArrayName(args[0]), 'find', ctx);
@@ -942,6 +974,8 @@ const stdlibFind = (args, ctx) => {
     if (cb === null)
         return 0;
     for (let i = 1; i < arr.length; i++) {
+        if ((i & 1023) === 1 && arrayWorkTimedOut(ctx))
+            return 0;
         const r = callCallable(cb, [arr[i], i], ctx);
         if (ctx.context.status !== 'completed')
             return 0;
@@ -1709,6 +1743,8 @@ export class Trace {
             value = f.value;
         }
         this.lastRunTime = now() - context.startedAt;
+        if (context.status === 'completed' && this.lastRunTime > executionLimit)
+            context.status = 'timeout';
         this.lastRunSteps = context.steps;
         this.lastRunStatus = context.status;
         return value;

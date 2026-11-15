@@ -13,7 +13,7 @@ The core library (`trace`) works in both Node.js (>=24) and modern browsers. The
 ## Installation
 
 ```bash
-npm install https://codeload.github.com/bluehexagons/trace/tar.gz/refs/tags/v0.1.6
+npm install https://codeload.github.com/bluehexagons/trace/tar.gz/refs/tags/v0.1.7
 ```
 
 For local development against a checkout:
@@ -361,7 +361,7 @@ const result = runTraceWithOptions('q++; q < 10 ? () : q', {
 });
 ```
 
-`maxSteps` limits interpreter token execution, including function argument evaluation. `timeoutMs` limits wall-clock runtime. `strict` enables stricter runtime checks (see below). `randomSeed` makes range, plusminus, and selection operations deterministic unless an explicit `rand` function is provided. The result includes `{ value, steps, runtimeMs, status, error }`, where `status` is `completed`, `timeout`, `step-limit`, or `error`.
+`maxSteps` limits interpreter token execution, including function argument evaluation. `timeoutMs` cooperatively limits wall-clock runtime, including periodic checks during array work. Host callbacks cannot be preempted while they run. `strict` enables stricter runtime checks (see below). `randomSeed` makes range, plusminus, and selection operations deterministic unless an explicit `rand` function is provided. The result includes `{ value, steps, runtimeMs, status, error }`, where `status` is `completed`, `timeout`, `step-limit`, or `error`.
 
 `runTraceWithOptions` and `Trace.runWithOptions` use isolated variables and functions by default. Pass `{ persist: true }` to reuse the `Trace` instance's globals across runs.
 
