@@ -1210,6 +1210,8 @@ export class Trace {
         }
     }
     run(args = [], variables = null, vars = null, functions = null, arrays = null, rand = Math.random, executionLimit = 1000, executionStart = now(), maxSteps = Number.POSITIVE_INFINITY, context = { startedAt: executionStart, steps: 0, status: 'completed' }, strict = false, stdlibCategories = defaultStdlibCategories) {
+        context.logger ??= this.logger;
+        context.errorLogger ??= this.errorLogger;
         if (vars === null) {
             if (this.vars === null) {
                 this.vars = new Map();
@@ -1269,7 +1271,7 @@ export class Trace {
                 if (context.steps >= context.nextTimeoutCheck) {
                     context.nextTimeoutCheck = context.steps + 1024;
                     if (now() - context.startedAt > executionLimit) {
-                        this.errorLogger('Trace timed out');
+                        context.errorLogger('Trace timed out');
                         context.status = 'timeout';
                         this.lastRunTime = now() - context.startedAt;
                         this.lastRunSteps = context.steps;
@@ -1278,7 +1280,7 @@ export class Trace {
                     }
                 }
                 if (context.steps > maxSteps) {
-                    this.errorLogger('Trace exceeded step limit');
+                    context.errorLogger('Trace exceeded step limit');
                     context.status = 'step-limit';
                     this.lastRunTime = now() - context.startedAt;
                     this.lastRunSteps = context.steps;
@@ -1291,18 +1293,18 @@ export class Trace {
                         if (t.string.startsWith('&') && t.string.length > 1) {
                             const s = f.stack;
                             if (/[0-9]/.test(t.string[1])) {
-                                this.logger('token ' + f.i + ':', '&' + t.string.substring(1), s !== null ? s[parseInt(t.string.substring(1), 10)] : undefined);
+                                context.logger('token ' + f.i + ':', '&' + t.string.substring(1), s !== null ? s[parseInt(t.string.substring(1), 10)] : undefined);
                             }
                             else {
                                 const v = vars.get(t.string.substring(1)) ?? 0;
-                                this.logger('token ' + f.i + ':', '&' + v, s !== null ? s[v] : undefined);
+                                context.logger('token ' + f.i + ':', '&' + v, s !== null ? s[v] : undefined);
                             }
                         }
                         else if (t.string.startsWith('=')) {
-                            this.logger('token ' + f.i + ':', t.string.substring(1), vars.get(t.string.substring(1)));
+                            context.logger('token ' + f.i + ':', t.string.substring(1), vars.get(t.string.substring(1)));
                         }
                         else {
-                            this.logger('token ' + f.i + ':', t.string);
+                            context.logger('token ' + f.i + ':', t.string);
                         }
                         continue;
                     case 6 /* TokenKind.negate */:

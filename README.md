@@ -13,7 +13,7 @@ The core library (`trace`) works in both Node.js (>=24) and modern browsers. The
 ## Installation
 
 ```bash
-npm install https://codeload.github.com/bluehexagons/trace/tar.gz/refs/tags/v0.1.7
+npm install https://codeload.github.com/bluehexagons/trace/tar.gz/refs/tags/v0.1.8
 ```
 
 For local development against a checkout:
@@ -496,6 +496,9 @@ Syntax error at offset 2: unexpected operand
 The preprocessed source has whitespace and comments stripped, so the offset may not match the original text directly.
 
 # echo
+
+Set a Trace instance's `logger` and `errorLogger` to capture echoes and budget
+diagnostics throughout its call tree, including standard-library callbacks.
 
 - `@echo@` will `console.log` the text inside
 - `@=variable@` will `console.log` the name and value of the variable

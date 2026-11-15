@@ -107,6 +107,8 @@ export declare class TraceMemory {
     clear(): void;
 }
 type TraceRunContext = {
+    logger?: typeof console.log;
+    errorLogger?: typeof console.error;
     startedAt: number;
     steps: number;
     nextTimeoutCheck?: number;

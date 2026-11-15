@@ -113,14 +113,15 @@ describe('sort callback limits', () => {
     memory.arrays.set('arr', original.slice());
     const comparator = Trace.parse('a-b');
     comparator.callParams = ['a', 'b'];
-    comparator.errorLogger = vi.fn();
     memory.functions.set('compare', comparator);
 
-    const result = runTraceWithOptions('sort(arr,compare)', { memory, maxSteps: 10 });
+    const trace = Trace.parse('sort(arr,compare)');
+    trace.errorLogger = vi.fn();
+    const result = trace.runWithOptions({ memory, maxSteps: 10 });
 
     expect(result.status).toBe('step-limit');
     expect(result.steps).toBe(11);
-    expect(comparator.errorLogger).toHaveBeenCalledTimes(1);
+    expect(trace.errorLogger).toHaveBeenCalledTimes(1);
     expect(memory.arrays.get('arr')).toEqual(original);
   });
 
