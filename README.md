@@ -13,7 +13,7 @@ The core library (`trace`) works in both Node.js (>=24) and modern browsers. The
 ## Installation
 
 ```bash
-npm install https://codeload.github.com/bluehexagons/trace/tar.gz/refs/tags/v0.1.8
+npm install https://codeload.github.com/bluehexagons/trace/tar.gz/refs/tags/v0.1.9
 ```
 
 For local development against a checkout:
@@ -185,6 +185,8 @@ supports `>` `<` `==` `!=` `>=` `<=` `&&` `||` `^` (exclusive or)
 - `n ? true case`
 - `n ? true case : false case`
 
+nested ternaries pair each `:` with the nearest open `?`
+
 ternary terminates on statement end (semicolon or end of script)
 
 # order of operations:
@@ -202,7 +204,7 @@ ternary terminates on statement end (semicolon or end of script)
 
 `arr[n]` reads element `n` (1-indexed). `arr[0]` returns the array size.
 
-`arr[n] = v` writes to element `n`. Compound assignments work too: `arr[n] += v`.
+`arr[n] = v` writes to element `n`. Compound assignments (`arr[n] += v`), `arr[n]++` and `arr[n]--` work too.
 
 The index expression can be any Trace expression: `arr[i]`, `arr[i+1]`, `arr[n*2]`, etc. Nested array access (`arr[arr[i]]`) is not supported.
 
@@ -240,7 +242,7 @@ variable arguments: `[...]`
 
 read params like variables, but are read-only; writing to will write to a global variable
 
-can also read args/params using pointers: `&1`, `&2`, `&variable`, etc
+can also read args/params using pointers: `&1`, `&2`, `&variable`, etc. A fraction is dropped, as in an array index
 
 `&0` is always the number of arguments, arguments start at `&1`
 

@@ -690,6 +690,64 @@ const bindValue = (
   else functions.set(name, value);
 };
 
+// Outside strict mode, a write past either end of an array is ignored.
+const writeElement = (
+  arrays: Map<string, Float64Array>,
+  name: string,
+  index: number,
+  op: TokenKind,
+  value: number,
+  strict: boolean,
+): number => {
+  const arr = arrays.get(name);
+  if (arr !== undefined && index >= 1 && index < arr.length) {
+    return (arr[index] = applySetOp(op, arr[index], value));
+  }
+  if (strict) {
+    if (arr === undefined) throw new Error(`Runtime error: write to unknown array "${name}"`);
+    throw new Error(
+      `Runtime error: index ${index} out of bounds for array "${name}" (size ${arr[0]})`,
+    );
+  }
+  return value;
+};
+
+/**
+ * Move past a ternary branch that does not run, stopping before the token that
+ * ends it. Groups and nested ternaries belong to the branch around them.
+ */
+const skipBranch = (f: StackFrame, stopAtElse: boolean): void => {
+  let groups = 0;
+  let nested = 0;
+  for (f.i++; f.i < f.tokens.length; f.i++) {
+    switch (f.tokens[f.i].kind) {
+      case TokenKind.statement:
+      case TokenKind.separator:
+        f.i--;
+        return;
+      case TokenKind.startGroup:
+        groups++;
+        break;
+      case TokenKind.endGroup:
+        if (groups === 0) {
+          f.i--;
+          return;
+        }
+        groups--;
+        break;
+      case TokenKind.ternaryTrue:
+        if (groups === 0) nested++;
+        break;
+      case TokenKind.ternaryFalse:
+        if (!stopAtElse || groups > 0) break;
+        // The caller resumes after this token, at the first operand of the other case.
+        if (nested === 0) return;
+        nested--;
+        break;
+    }
+  }
+};
+
 const closeStatement = (
   f: StackFrame,
   vars: Map<string, number>,
@@ -728,19 +786,7 @@ const closeStatement = (
   f.valFn = null;
 
   if (f.arrayWrite) {
-    const arr = arrays.get(f.writeArray);
-    const idx = f.writeIndex;
-    if (arr !== undefined && idx >= 1 && idx < arr.length) {
-      arr[idx] = applySetOp(f.setOp, arr[idx], f.value);
-      f.value = arr[idx];
-    } else if (strict) {
-      if (arr === undefined) {
-        throw new Error(`Runtime error: write to unknown array "${f.writeArray}"`);
-      }
-      throw new Error(
-        `Runtime error: index ${idx} out of bounds for array "${f.writeArray}" (size ${arr[0]})`,
-      );
-    }
+    f.value = writeElement(arrays, f.writeArray, f.writeIndex, f.setOp, f.value, strict);
     f.setVar = '';
     f.writeArray = '';
     f.arrayWrite = false;
@@ -1725,22 +1771,31 @@ export class Trace {
             continue;
 
           case TokenKind.increment:
-            if (strict && !vars.has(f.lastVar)) {
-              throw new Error(`Runtime error: increment of undeclared variable "${f.lastVar}"`);
+          case TokenKind.decrement: {
+            const step = t.kind === TokenKind.increment ? 1 : -1;
+            if (f.pendingArray !== '') {
+              const { pendingArray, pendingIndex } = f;
+              val = writeElement(
+                arrays,
+                pendingArray,
+                pendingIndex,
+                TokenKind.addSet,
+                step,
+                strict,
+              );
+              f.pendingArray = '';
+            } else {
+              if (strict && !vars.has(f.lastVar)) {
+                throw new Error(
+                  `Runtime error: ${step > 0 ? 'increment' : 'decrement'} of undeclared variable "${f.lastVar}"`,
+                );
+              }
+              val = (vars.get(f.lastVar) ?? 0) + step;
+              bindValue(f.lastVar, val, vars, functions, arrays);
             }
-            val = (vars.get(f.lastVar) ?? 0) + 1;
-            bindValue(f.lastVar, val, vars, functions, arrays);
             f.value = f.lastValue;
             break;
-
-          case TokenKind.decrement:
-            if (strict && !vars.has(f.lastVar)) {
-              throw new Error(`Runtime error: decrement of undeclared variable "${f.lastVar}"`);
-            }
-            val = (vars.get(f.lastVar) ?? 0) - 1;
-            bindValue(f.lastVar, val, vars, functions, arrays);
-            f.value = f.lastValue;
-            break;
+          }
 
           case TokenKind.arrayRead: {
             const arrName = t.string;
@@ -1829,34 +1884,7 @@ export class Trace {
           case TokenKind.ternaryTrue:
             f.operator = TokenKind.add;
             if (f.value === 0) {
-              // false
-              let g = 0;
-              // skip true case
-              for (; f.i < f.tokens.length; f.i++) {
-                const kind = f.tokens[f.i].kind;
-                if (kind === TokenKind.ternaryFalse) {
-                  break;
-                }
-                if (kind === TokenKind.statement) {
-                  // statement token should be processed
-                  f.i--;
-                  break;
-                }
-                if (kind === TokenKind.separator) {
-                  f.i--;
-                  break;
-                }
-                if (kind === TokenKind.startGroup) {
-                  g++;
-                }
-                if (kind === TokenKind.endGroup) {
-                  g--;
-                  if (g < 0) {
-                    f.i--;
-                    break;
-                  }
-                }
-              }
+              skipBranch(f, true);
               continue;
             }
 
@@ -1866,30 +1894,8 @@ export class Trace {
             break;
 
           case TokenKind.ternaryFalse:
-            // only reaches this if parsing during ternary, skip false
-            let g = 0;
-            for (; f.i < f.tokens.length; f.i++) {
-              const kind = f.tokens[f.i].kind;
-              if (kind === TokenKind.statement) {
-                // statement token should be processed
-                f.i--;
-                break;
-              }
-              if (kind === TokenKind.separator) {
-                f.i--;
-                break;
-              }
-              if (kind === TokenKind.startGroup) {
-                g++;
-              }
-              if (kind === TokenKind.endGroup) {
-                g--;
-                if (g < 0) {
-                  f.i--;
-                  break;
-                }
-              }
-            }
+            // Only the true case runs into this, so the false case is skipped.
+            skipBranch(f, false);
             continue;
 
           default:
@@ -1912,6 +1918,8 @@ export class Trace {
           f.not = false;
         }
         if (f.ptr) {
+          // Array indexes truncate the same way.
+          val = Math.trunc(val);
           val =
             f.stack === null || val < 0 || !Number.isFinite(val) || val >= f.stack.length
               ? 0

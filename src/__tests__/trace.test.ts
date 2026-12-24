@@ -295,6 +295,12 @@ describe('script parameters', () => {
     expect(runTrace('[...] &0', 10, 20, 30)).toBe(3);
   });
 
+  it('truncates a fractional pointer', () => {
+    expect(runTrace('[...] &1.5 + &2', 7, 8)).toBe(15);
+    expect(runTrace('[...] i = 2.9; &i', 7, 8)).toBe(8);
+    expect(runTrace('[...] &3.5', 7, 8)).toBe(0);
+  });
+
   it('accesses pointer-based parameters', () => {
     expect(runTrace('[...] &1 + &2', 3, 7)).toBe(10);
   });
@@ -392,6 +398,20 @@ describe('arrays', () => {
     ).toBe(6);
   });
 
+  it('increments and decrements elements in place', () => {
+    expect(runTrace('arr = [3]; arr[2] = 5; arr[2]++; arr[2]++; arr[2]--; arr[2]')).toBe(6);
+    expect(runTrace('arr = [3]; arr[1]++; arr')).toBe(3);
+    expect(runTrace('arr = [3]; arr[1] = 4; x = arr[1]++ * 2; x + arr[1]')).toBe(15);
+    expect(runTrace('arr = [3]; x = 2; y = arr[1] + x++; y')).toBe(3);
+  });
+
+  it('increments outside an array change nothing', () => {
+    expect(runTrace('arr = [2]; arr[5]++; arr[0]--; arr[1] + arr[2] + arr')).toBe(2);
+    const result = runTraceWithOptions('arr = [2]; arr[5]++', { strict: true });
+    expect(result.error).toContain('index 5 out of bounds');
+    expect(runTraceWithOptions('arr = [2]; arr[1]++; arr[1]', { strict: true }).value).toBe(1);
+  });
+
   it('loop-fills an array and sums it', () => {
     const script =
       'arr = [5]; i = 1; i <= 5 ? ()=>{arr[i] = i; i++ <= 5 ? () : 0}; s = 0; j = 1; j <= 5 ? ()=>{s += arr[j]; j++ <= 5 ? () : s}';
@@ -413,6 +433,21 @@ describe('arrays', () => {
 });
 
 describe('conditionals', () => {
+  it.each([
+    ['0 ? (1 ? 2 : 3) : 4', 4],
+    ['1 ? (0 ? 2 : 3) : 4', 3],
+    ['0 ? 1 ? 2 : 3 : 4', 4],
+    ['1 ? 0 ? 2 : 3 : 4', 3],
+    ['1 ? 1 ? 2 : 3 : 4', 2],
+    ['0 ? 1 : 0 ? 2 : 5', 5],
+    ['0 ? ((1 ? 2 : 3) + (1 ? 5 : 6)) : 7', 7],
+    ['(0 ? (1 ? 2 : 3) : 4) + 1', 5],
+    ['1 ? 2 : (0 ? 3 : 4)', 2],
+    ['0 ? (1 ? 2 : 3); 9', 9],
+  ])('nested ternary %s', (script, expected) => {
+    expect(runTrace(script)).toBe(expected);
+  });
+
   it('ternary true branch', () => {
     expect(runTrace('1 ? 42')).toBe(42);
   });
